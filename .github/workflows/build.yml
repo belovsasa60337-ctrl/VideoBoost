@@ -507,7 +507,8 @@ jobs:
 
       - name: Show compile errors
         if: failure()
-        run: grep -E "^e: " build.log | head -40 || true
+        run: |
+          grep -E '^e: ' build.log | head -40 || true
 
       - uses: actions/upload-artifact@v4
         with:
