@@ -1,0 +1,493 @@
+name: Build APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/java/com/videoboost app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "VideoBoost"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.videoboost"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.videoboost"
+                  minSdk = 29
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              buildFeatures { compose = true }
+              composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.activity:activity-compose:1.9.0")
+              implementation("androidx.core:core-ktx:1.13.1")
+              val media3 = "1.4.1"
+              implementation("androidx.media3:media3-common:$media3")
+              implementation("androidx.media3:media3-exoplayer:$media3")
+              implementation("androidx.media3:media3-transformer:$media3")
+              implementation("androidx.media3:media3-effect:$media3")
+              implementation("androidx.media3:media3-ui:$media3")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="VideoBoost"
+                  android:theme="@style/Theme.VideoBoost"
+                  android:allowBackup="true">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/themes.xml <<'EOF'
+          <resources>
+              <style name="Theme.VideoBoost" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">#0B0B12</item>
+                  <item name="android:statusBarColor">#0B0B12</item>
+                  <item name="android:navigationBarColor">#0B0B12</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+          cp app/src/main/res/mipmap-anydpi/ic_launcher.xml app/src/main/res/mipmap-anydpi/ic_launcher_round.xml
+
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:pathData="M0,0h108v108h-108z">
+                  <aapt:attr name="android:fillColor" xmlns:aapt="http://schemas.android.com/aapt">
+                      <gradient android:startX="0" android:startY="0" android:endX="108" android:endY="108"
+                          android:startColor="#8B5CF6" android:endColor="#22D3EE" />
+                  </aapt:attr>
+              </path>
+          </vector>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FFFFFF" android:pathData="M43,34 L43,74 L77,54 Z" />
+              <path android:fillColor="#CCFFFFFF" android:pathData="M72,26 L74,32 L80,34 L74,36 L72,42 L70,36 L64,34 L70,32 Z" />
+          </vector>
+          EOF
+
+          cat > app/src/main/java/com/videoboost/MainActivity.kt <<'EOF'
+          @file:OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+
+          package com.videoboost
+
+          import android.content.ContentValues
+          import android.content.Context
+          import android.media.MediaMetadataRetriever
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Environment
+          import android.provider.MediaStore
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.PickVisualMediaRequest
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.BorderStroke
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyRow
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.compose.ui.viewinterop.AndroidView
+          import androidx.media3.common.Effect
+          import androidx.media3.common.MediaItem
+          import androidx.media3.common.MimeTypes
+          import androidx.media3.common.util.UnstableApi
+          import androidx.media3.effect.Brightness
+          import androidx.media3.effect.Contrast
+          import androidx.media3.effect.HslAdjustment
+          import androidx.media3.effect.Presentation
+          import androidx.media3.exoplayer.ExoPlayer
+          import androidx.media3.transformer.*
+          import androidx.media3.ui.PlayerView
+          import kotlinx.coroutines.delay
+          import java.io.File
+
+          data class Clip(val uri: Uri, val durationMs: Long, val startMs: Long = 0, val endMs: Long = durationMs)
+
+          data class Fx(
+              val brightness: Float = 0f,
+              val contrast: Float = 0f,
+              val saturation: Float = 0f,
+              val height: Int = 0,
+              val bitrateMbps: Int = 0,
+              val mute: Boolean = false
+          )
+
+          val AUTO_ENHANCE = Fx(brightness = 0.03f, contrast = 0.12f, saturation = 18f, height = 1080, bitrateMbps = 16)
+
+          fun probe(ctx: Context, uri: Uri): Pair<Clip, Boolean> {
+              val r = MediaMetadataRetriever()
+              try {
+                  r.setDataSource(ctx, uri)
+                  val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                  val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)!!.toInt()
+                  val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)!!.toInt()
+                  val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt() ?: 0
+                  val portrait = if (rot == 90 || rot == 270) w > h else h > w
+                  return Clip(uri, dur) to portrait
+              } finally { r.release() }
+          }
+
+          fun videoEffects(fx: Fx, portrait: Boolean): List<Effect> {
+              val l = mutableListOf<Effect>()
+              if (fx.brightness != 0f) l += Brightness(fx.brightness)
+              if (fx.contrast != 0f) l += Contrast(fx.contrast)
+              if (fx.saturation != 0f) l += HslAdjustment.Builder().adjustSaturation(fx.saturation).build()
+              if (fx.height > 0) {
+                  val h = if (portrait) (fx.height * 16 / 9) and 1.inv() else fx.height
+                  l += Presentation.createForHeight(h)
+              }
+              return l
+          }
+
+          fun buildExport(
+              ctx: Context, clips: List<Clip>, fx: Fx, portrait: Boolean, out: File,
+              onOk: () -> Unit, onFail: (Exception) -> Unit
+          ): Transformer {
+              val items = clips.map { c ->
+                  val cc = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs)
+                      .apply { if (c.endMs < c.durationMs) setEndPositionMs(c.endMs) }.build()
+                  val mi = MediaItem.Builder().setUri(c.uri).setClippingConfiguration(cc).build()
+                  EditedMediaItem.Builder(mi)
+                      .setRemoveAudio(fx.mute)
+                      .setEffects(Effects(emptyList(), videoEffects(fx, portrait)))
+                      .build()
+              }
+              val composition = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
+              val enc = DefaultEncoderFactory.Builder(ctx).apply {
+                  if (fx.bitrateMbps > 0)
+                      setRequestedVideoEncoderSettings(
+                          VideoEncoderSettings.Builder().setBitrate(fx.bitrateMbps * 1_000_000).build()
+                      )
+              }.build()
+              val t = Transformer.Builder(ctx)
+                  .setVideoMimeType(MimeTypes.VIDEO_H264)
+                  .setEncoderFactory(enc)
+                  .addListener(object : Transformer.Listener {
+                      override fun onCompleted(composition: Composition, exportResult: ExportResult) = onOk()
+                      override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) = onFail(exportException)
+                  }).build()
+              t.start(composition, out.absolutePath)
+              return t
+          }
+
+          fun saveToGallery(ctx: Context, f: File): Boolean {
+              val v = ContentValues().apply {
+                  put(MediaStore.Video.Media.DISPLAY_NAME, "VideoBoost_${System.currentTimeMillis()}.mp4")
+                  put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                  put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/VideoBoost")
+              }
+              val uri = ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v) ?: return false
+              ctx.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+              return true
+          }
+
+          fun fmt(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
+
+          val Accent = Brush.horizontalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF22D3EE)))
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme(
+                          colorScheme = darkColorScheme(
+                              primary = Color(0xFF8B5CF6), secondary = Color(0xFF22D3EE),
+                              background = Color(0xFF0B0B12), surface = Color(0xFF161622),
+                              surfaceVariant = Color(0xFF1F1F2E)
+                          )
+                      ) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() } }
+                  }
+              }
+          }
+
+          @Composable
+          fun GradientButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+              Box(
+                  modifier.height(54.dp).clip(RoundedCornerShape(16.dp))
+                      .background(if (enabled) Accent else Brush.horizontalGradient(listOf(Color(0xFF333344), Color(0xFF333344))))
+                      .clickable(enabled = enabled, onClick = onClick),
+                  contentAlignment = Alignment.Center
+              ) { Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+          }
+
+          @Composable
+          fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, show: String, onChange: (Float) -> Unit) {
+              Column {
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Text(label, color = Color(0xFFCCCCDD)); Text(show, color = MaterialTheme.colorScheme.secondary)
+                  }
+                  Slider(value, onChange, valueRange = range)
+              }
+          }
+
+          @Composable
+          fun <T> ChipRow(items: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  itemsIndexed(items) { _, (name, v) ->
+                      FilterChip(selected == v, { onSelect(v) }, label = { Text(name) })
+                  }
+              }
+          }
+
+          @Composable
+          fun App() {
+              val ctx = LocalContext.current
+              var clips by remember { mutableStateOf(listOf<Clip>()) }
+              var sel by remember { mutableIntStateOf(0) }
+              var fx by remember { mutableStateOf(Fx()) }
+              var portrait by remember { mutableStateOf(false) }
+              var tab by remember { mutableIntStateOf(0) }
+              var exporting by remember { mutableStateOf(false) }
+              var pct by remember { mutableFloatStateOf(0f) }
+              var status by remember { mutableStateOf("") }
+              var transformer by remember { mutableStateOf<Transformer?>(null) }
+
+              val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+                  val found = uris.mapNotNull { runCatching { probe(ctx, it) }.getOrNull() }
+                  if (found.isNotEmpty()) {
+                      if (clips.isEmpty()) portrait = found[0].second
+                      clips = clips + found.map { it.first }
+                  }
+              }
+              fun pick() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+
+              val player = remember { ExoPlayer.Builder(ctx).build() }
+              DisposableEffect(Unit) { onDispose { player.release() } }
+              LaunchedEffect(clips.getOrNull(sel)?.uri) {
+                  clips.getOrNull(sel)?.let { player.setMediaItem(MediaItem.fromUri(it.uri)); player.prepare() }
+              }
+              LaunchedEffect(fx.brightness, fx.contrast, fx.saturation) {
+                  runCatching { player.setVideoEffects(videoEffects(fx.copy(height = 0), false)) }
+              }
+              LaunchedEffect(exporting) {
+                  while (exporting) {
+                      transformer?.let {
+                          val h = ProgressHolder()
+                          if (it.getProgress(h) == Transformer.PROGRESS_STATE_AVAILABLE) pct = h.progress / 100f
+                      }
+                      delay(250)
+                  }
+              }
+
+              Column(Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
+                  Text("VideoBoost", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  Text("Улучшай и монтируй видео", color = Color(0xFF9999AA))
+                  Spacer(Modifier.height(16.dp))
+
+                  if (clips.isEmpty()) {
+                      Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                              Text("🎬", fontSize = 72.sp)
+                              Spacer(Modifier.height(12.dp))
+                              Text("Выбери одно или несколько видео", color = Color(0xFFCCCCDD))
+                              Spacer(Modifier.height(24.dp))
+                              GradientButton("Выбрать видео", modifier = Modifier.fillMaxWidth(0.8f)) { pick() }
+                          }
+                      }
+                      return@Column
+                  }
+
+                  val clip = clips[sel.coerceIn(0, clips.lastIndex)]
+
+                  AndroidView(
+                      factory = { PlayerView(it).apply { this.player = player; useController = true } },
+                      modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)
+                  )
+                  Spacer(Modifier.height(12.dp))
+
+                  LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      itemsIndexed(clips) { i, c ->
+                          val on = i == sel
+                          Card(
+                              onClick = { sel = i },
+                              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                              border = BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else Color(0xFF2A2A3A))
+                          ) {
+                              Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                  Text("Клип ${i + 1}", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                  Text(fmt(c.endMs - c.startMs), color = Color(0xFF9999AA), fontSize = 12.sp)
+                              }
+                          }
+                      }
+                      item {
+                          Card(
+                              onClick = { pick() },
+                              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                          ) { Text("＋", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 20.sp, color = Color.White) }
+                      }
+                  }
+
+                  TabRow(tab, containerColor = Color.Transparent, modifier = Modifier.padding(top = 8.dp)) {
+                      listOf("✂️ Монтаж", "✨ Улучшение", "💾 Экспорт").forEachIndexed { i, t ->
+                          Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1) })
+                      }
+                  }
+
+                  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                      when (tab) {
+                          0 -> {
+                              Text("Обрезка: ${fmt(clip.startMs)} – ${fmt(clip.endMs)}", color = Color.White)
+                              RangeSlider(
+                                  value = clip.startMs.toFloat()..clip.endMs.toFloat(),
+                                  onValueChange = { r ->
+                                      if (r.endInclusive - r.start >= 500f)
+                                          clips = clips.toMutableList().also {
+                                              it[sel] = clip.copy(startMs = r.start.toLong(), endMs = r.endInclusive.toLong())
+                                          }
+                                  },
+                                  onValueChangeFinished = { player.seekTo(clip.startMs) },
+                                  valueRange = 0f..clip.durationMs.toFloat()
+                              )
+                              Text("Клипы склеиваются по порядку. Порядок = порядок добавления.", color = Color(0xFF9999AA), fontSize = 12.sp)
+                              OutlinedButton(onClick = {
+                                  clips = clips.toMutableList().also { it.removeAt(sel) }
+                                  sel = 0
+                              }) { Text("🗑 Удалить клип") }
+                          }
+                          1 -> {
+                              GradientButton("⚡ Авто-улучшение", modifier = Modifier.fillMaxWidth()) { fx = AUTO_ENHANCE }
+                              LabeledSlider("Яркость", fx.brightness, -0.3f..0.3f, "%.2f".format(fx.brightness)) { fx = fx.copy(brightness = it) }
+                              LabeledSlider("Контраст", fx.contrast, -0.5f..0.5f, "%.2f".format(fx.contrast)) { fx = fx.copy(contrast = it) }
+                              LabeledSlider("Насыщенность", fx.saturation, -50f..50f, "%.0f".format(fx.saturation)) { fx = fx.copy(saturation = it) }
+                              Text("Разрешение (апскейл)", color = Color(0xFFCCCCDD))
+                              ChipRow(listOf("Оригинал" to 0, "720p" to 720, "1080p" to 1080, "1440p" to 1440, "4K" to 2160), fx.height) { fx = fx.copy(height = it) }
+                              Text("Битрейт", color = Color(0xFFCCCCDD))
+                              ChipRow(listOf("Авто" to 0, "8 Мбит/с" to 8, "16 Мбит/с" to 16, "30 Мбит/с" to 30), fx.bitrateMbps) { fx = fx.copy(bitrateMbps = it) }
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Switch(fx.mute, { fx = fx.copy(mute = it) }); Spacer(Modifier.width(10.dp)); Text("Убрать звук", color = Color.White)
+                              }
+                              TextButton(onClick = { fx = Fx() }) { Text("Сбросить") }
+                          }
+                          2 -> {
+                              val total = clips.sumOf { it.endMs - it.startMs }
+                              Text("Клипов: ${clips.size} · Длительность: ${fmt(total)}", color = Color.White)
+                              Text(
+                                  "Разрешение: ${if (fx.height == 0) "оригинал" else "${fx.height}p"} · Битрейт: ${if (fx.bitrateMbps == 0) "авто" else "${fx.bitrateMbps} Мбит/с"}",
+                                  color = Color(0xFF9999AA)
+                              )
+                              if (exporting) {
+                                  LinearProgressIndicator(progress = { pct }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+                                  Text("Обработка… ${(pct * 100).toInt()}%", color = MaterialTheme.colorScheme.secondary)
+                                  OutlinedButton(onClick = { transformer?.cancel(); exporting = false; status = "Отменено" }) { Text("Отмена") }
+                              } else {
+                                  GradientButton("Сохранить в галерею", modifier = Modifier.fillMaxWidth()) {
+                                      val out = File(ctx.cacheDir, "vb_${System.currentTimeMillis()}.mp4")
+                                      status = ""; pct = 0f; exporting = true
+                                      player.pause()
+                                      transformer = buildExport(ctx, clips, fx, portrait, out,
+                                          onOk = {
+                                              Thread {
+                                                  val ok = runCatching { saveToGallery(ctx, out) }.getOrDefault(false)
+                                                  out.delete()
+                                                  status = if (ok) "✅ Готово! Файл в Movies/VideoBoost" else "Не удалось сохранить файл"
+                                                  exporting = false
+                                              }.start()
+                                          },
+                                          onFail = { status = "Ошибка: ${it.message}"; exporting = false })
+                                  }
+                              }
+                              if (status.isNotEmpty()) Text(status, color = Color.White)
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+
+      - run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoBoost-apk
+          path: app/build/outputs/apk/debug/*.apk
