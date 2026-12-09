@@ -183,7 +183,16 @@ jobs:
           import androidx.media3.effect.HslAdjustment
           import androidx.media3.effect.Presentation
           import androidx.media3.exoplayer.ExoPlayer
-          import androidx.media3.transformer.*
+          import androidx.media3.transformer.Composition
+          import androidx.media3.transformer.DefaultEncoderFactory
+          import androidx.media3.transformer.EditedMediaItem
+          import androidx.media3.transformer.EditedMediaItemSequence
+          import androidx.media3.transformer.Effects
+          import androidx.media3.transformer.ExportException
+          import androidx.media3.transformer.ExportResult
+          import androidx.media3.transformer.ProgressHolder
+          import androidx.media3.transformer.Transformer
+          import androidx.media3.transformer.VideoEncoderSettings
           import androidx.media3.ui.PlayerView
           import kotlinx.coroutines.delay
           import java.io.File
@@ -240,18 +249,22 @@ jobs:
                       .build()
               }
               val composition = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
-              val enc = DefaultEncoderFactory.Builder(ctx).apply {
-                  if (fx.bitrateMbps > 0)
-                      setRequestedVideoEncoderSettings(
-                          VideoEncoderSettings.Builder().setBitrate(fx.bitrateMbps * 1_000_000).build()
-                      )
-              }.build()
+              val encBuilder = DefaultEncoderFactory.Builder(ctx)
+              if (fx.bitrateMbps > 0) {
+                  encBuilder.setRequestedVideoEncoderSettings(
+                      VideoEncoderSettings.Builder().setBitrate(fx.bitrateMbps * 1_000_000).build()
+                  )
+              }
               val t = Transformer.Builder(ctx)
                   .setVideoMimeType(MimeTypes.VIDEO_H264)
-                  .setEncoderFactory(enc)
+                  .setEncoderFactory(encBuilder.build())
                   .addListener(object : Transformer.Listener {
-                      override fun onCompleted(composition: Composition, exportResult: ExportResult) = onOk()
-                      override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) = onFail(exportException)
+                      override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                          onOk()
+                      }
+                      override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                          onFail(exportException)
+                      }
                   }).build()
               t.start(composition, out.absolutePath)
               return t
@@ -310,8 +323,8 @@ jobs:
           @Composable
           fun <T> ChipRow(items: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  itemsIndexed(items) { _, (name, v) ->
-                      FilterChip(selected == v, { onSelect(v) }, label = { Text(name) })
+                  itemsIndexed(items) { _, item ->
+                      FilterChip(selected == item.second, { onSelect(item.second) }, label = { Text(item.first) })
                   }
               }
           }
@@ -336,7 +349,9 @@ jobs:
                       clips = clips + found.map { it.first }
                   }
               }
-              fun pick() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+              fun pick() {
+                  picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+              }
 
               val player = remember { ExoPlayer.Builder(ctx).build() }
               DisposableEffect(Unit) { onDispose { player.release() } }
@@ -371,109 +386,110 @@ jobs:
                               GradientButton("Выбрать видео", modifier = Modifier.fillMaxWidth(0.8f)) { pick() }
                           }
                       }
-                      return@Column
-                  }
+                  } else {
+                      val cur = clips[sel.coerceIn(0, clips.lastIndex)]
 
-                  val clip = clips[sel.coerceIn(0, clips.lastIndex)]
+                      AndroidView(
+                          factory = { PlayerView(it).apply { this.player = player; useController = true } },
+                          modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)
+                      )
+                      Spacer(Modifier.height(12.dp))
 
-                  AndroidView(
-                      factory = { PlayerView(it).apply { this.player = player; useController = true } },
-                      modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)
-                  )
-                  Spacer(Modifier.height(12.dp))
-
-                  LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      itemsIndexed(clips) { i, c ->
-                          val on = i == sel
-                          Card(
-                              onClick = { sel = i },
-                              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                              border = BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else Color(0xFF2A2A3A))
-                          ) {
-                              Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                  Text("Клип ${i + 1}", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                  Text(fmt(c.endMs - c.startMs), color = Color(0xFF9999AA), fontSize = 12.sp)
-                              }
-                          }
-                      }
-                      item {
-                          Card(
-                              onClick = { pick() },
-                              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                          ) { Text("＋", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 20.sp, color = Color.White) }
-                      }
-                  }
-
-                  TabRow(tab, containerColor = Color.Transparent, modifier = Modifier.padding(top = 8.dp)) {
-                      listOf("✂️ Монтаж", "✨ Улучшение", "💾 Экспорт").forEachIndexed { i, t ->
-                          Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1) })
-                      }
-                  }
-
-                  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                      when (tab) {
-                          0 -> {
-                              Text("Обрезка: ${fmt(clip.startMs)} – ${fmt(clip.endMs)}", color = Color.White)
-                              RangeSlider(
-                                  value = clip.startMs.toFloat()..clip.endMs.toFloat(),
-                                  onValueChange = { r ->
-                                      if (r.endInclusive - r.start >= 500f)
-                                          clips = clips.toMutableList().also {
-                                              it[sel] = clip.copy(startMs = r.start.toLong(), endMs = r.endInclusive.toLong())
-                                          }
-                                  },
-                                  onValueChangeFinished = { player.seekTo(clip.startMs) },
-                                  valueRange = 0f..clip.durationMs.toFloat()
-                              )
-                              Text("Клипы склеиваются по порядку. Порядок = порядок добавления.", color = Color(0xFF9999AA), fontSize = 12.sp)
-                              OutlinedButton(onClick = {
-                                  clips = clips.toMutableList().also { it.removeAt(sel) }
-                                  sel = 0
-                              }) { Text("🗑 Удалить клип") }
-                          }
-                          1 -> {
-                              GradientButton("⚡ Авто-улучшение", modifier = Modifier.fillMaxWidth()) { fx = AUTO_ENHANCE }
-                              LabeledSlider("Яркость", fx.brightness, -0.3f..0.3f, "%.2f".format(fx.brightness)) { fx = fx.copy(brightness = it) }
-                              LabeledSlider("Контраст", fx.contrast, -0.5f..0.5f, "%.2f".format(fx.contrast)) { fx = fx.copy(contrast = it) }
-                              LabeledSlider("Насыщенность", fx.saturation, -50f..50f, "%.0f".format(fx.saturation)) { fx = fx.copy(saturation = it) }
-                              Text("Разрешение (апскейл)", color = Color(0xFFCCCCDD))
-                              ChipRow(listOf("Оригинал" to 0, "720p" to 720, "1080p" to 1080, "1440p" to 1440, "4K" to 2160), fx.height) { fx = fx.copy(height = it) }
-                              Text("Битрейт", color = Color(0xFFCCCCDD))
-                              ChipRow(listOf("Авто" to 0, "8 Мбит/с" to 8, "16 Мбит/с" to 16, "30 Мбит/с" to 30), fx.bitrateMbps) { fx = fx.copy(bitrateMbps = it) }
-                              Row(verticalAlignment = Alignment.CenterVertically) {
-                                  Switch(fx.mute, { fx = fx.copy(mute = it) }); Spacer(Modifier.width(10.dp)); Text("Убрать звук", color = Color.White)
-                              }
-                              TextButton(onClick = { fx = Fx() }) { Text("Сбросить") }
-                          }
-                          2 -> {
-                              val total = clips.sumOf { it.endMs - it.startMs }
-                              Text("Клипов: ${clips.size} · Длительность: ${fmt(total)}", color = Color.White)
-                              Text(
-                                  "Разрешение: ${if (fx.height == 0) "оригинал" else "${fx.height}p"} · Битрейт: ${if (fx.bitrateMbps == 0) "авто" else "${fx.bitrateMbps} Мбит/с"}",
-                                  color = Color(0xFF9999AA)
-                              )
-                              if (exporting) {
-                                  LinearProgressIndicator(progress = { pct }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
-                                  Text("Обработка… ${(pct * 100).toInt()}%", color = MaterialTheme.colorScheme.secondary)
-                                  OutlinedButton(onClick = { transformer?.cancel(); exporting = false; status = "Отменено" }) { Text("Отмена") }
-                              } else {
-                                  GradientButton("Сохранить в галерею", modifier = Modifier.fillMaxWidth()) {
-                                      val out = File(ctx.cacheDir, "vb_${System.currentTimeMillis()}.mp4")
-                                      status = ""; pct = 0f; exporting = true
-                                      player.pause()
-                                      transformer = buildExport(ctx, clips, fx, portrait, out,
-                                          onOk = {
-                                              Thread {
-                                                  val ok = runCatching { saveToGallery(ctx, out) }.getOrDefault(false)
-                                                  out.delete()
-                                                  status = if (ok) "✅ Готово! Файл в Movies/VideoBoost" else "Не удалось сохранить файл"
-                                                  exporting = false
-                                              }.start()
-                                          },
-                                          onFail = { status = "Ошибка: ${it.message}"; exporting = false })
+                      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          itemsIndexed(clips) { i, c ->
+                              val on = i == sel
+                              Card(
+                                  onClick = { sel = i },
+                                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                  border = BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else Color(0xFF2A2A3A))
+                              ) {
+                                  Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                      Text("Клип ${i + 1}", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                      Text(fmt(c.endMs - c.startMs), color = Color(0xFF9999AA), fontSize = 12.sp)
                                   }
                               }
-                              if (status.isNotEmpty()) Text(status, color = Color.White)
+                          }
+                          item {
+                              Card(
+                                  onClick = { pick() },
+                                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                              ) { Text("＋", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 20.sp, color = Color.White) }
+                          }
+                      }
+
+                      TabRow(selectedTabIndex = tab, containerColor = Color.Transparent, modifier = Modifier.padding(top = 8.dp)) {
+                          listOf("✂️ Монтаж", "✨ Улучшение", "💾 Экспорт").forEachIndexed { i, t ->
+                              Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
+                          }
+                      }
+
+                      Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          when (tab) {
+                              0 -> {
+                                  Text("Обрезка: ${fmt(cur.startMs)} – ${fmt(cur.endMs)}", color = Color.White)
+                                  RangeSlider(
+                                      value = cur.startMs.toFloat()..cur.endMs.toFloat(),
+                                      onValueChange = { r ->
+                                          if (r.endInclusive - r.start >= 500f)
+                                              clips = clips.toMutableList().also {
+                                                  it[sel] = cur.copy(startMs = r.start.toLong(), endMs = r.endInclusive.toLong())
+                                              }
+                                      },
+                                      onValueChangeFinished = { player.seekTo(cur.startMs) },
+                                      valueRange = 0f..cur.durationMs.toFloat()
+                                  )
+                                  Text("Клипы склеиваются по порядку. Порядок = порядок добавления.", color = Color(0xFF9999AA), fontSize = 12.sp)
+                                  OutlinedButton(onClick = {
+                                      clips = clips.toMutableList().also { it.removeAt(sel) }
+                                      sel = 0
+                                  }) { Text("🗑 Удалить клип") }
+                              }
+                              1 -> {
+                                  GradientButton("⚡ Авто-улучшение", modifier = Modifier.fillMaxWidth()) { fx = AUTO_ENHANCE }
+                                  LabeledSlider("Яркость", fx.brightness, -0.3f..0.3f, "%.2f".format(fx.brightness)) { fx = fx.copy(brightness = it) }
+                                  LabeledSlider("Контраст", fx.contrast, -0.5f..0.5f, "%.2f".format(fx.contrast)) { fx = fx.copy(contrast = it) }
+                                  LabeledSlider("Насыщенность", fx.saturation, -50f..50f, "%.0f".format(fx.saturation)) { fx = fx.copy(saturation = it) }
+                                  Text("Разрешение (апскейл)", color = Color(0xFFCCCCDD))
+                                  ChipRow(listOf("Оригинал" to 0, "720p" to 720, "1080p" to 1080, "1440p" to 1440, "4K" to 2160), fx.height) { fx = fx.copy(height = it) }
+                                  Text("Битрейт", color = Color(0xFFCCCCDD))
+                                  ChipRow(listOf("Авто" to 0, "8 Мбит/с" to 8, "16 Мбит/с" to 16, "30 Мбит/с" to 30), fx.bitrateMbps) { fx = fx.copy(bitrateMbps = it) }
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Switch(checked = fx.mute, onCheckedChange = { fx = fx.copy(mute = it) })
+                                      Spacer(Modifier.width(10.dp))
+                                      Text("Убрать звук", color = Color.White)
+                                  }
+                                  TextButton(onClick = { fx = Fx() }) { Text("Сбросить") }
+                              }
+                              else -> {
+                                  val total = clips.sumOf { it.endMs - it.startMs }
+                                  Text("Клипов: ${clips.size} · Длительность: ${fmt(total)}", color = Color.White)
+                                  Text(
+                                      "Разрешение: ${if (fx.height == 0) "оригинал" else "${fx.height}p"} · Битрейт: ${if (fx.bitrateMbps == 0) "авто" else "${fx.bitrateMbps} Мбит/с"}",
+                                      color = Color(0xFF9999AA)
+                                  )
+                                  if (exporting) {
+                                      LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+                                      Text("Обработка… ${(pct * 100).toInt()}%", color = MaterialTheme.colorScheme.secondary)
+                                      OutlinedButton(onClick = { transformer?.cancel(); exporting = false; status = "Отменено" }) { Text("Отмена") }
+                                  } else {
+                                      GradientButton("Сохранить в галерею", modifier = Modifier.fillMaxWidth()) {
+                                          val out = File(ctx.cacheDir, "vb_${System.currentTimeMillis()}.mp4")
+                                          status = ""; pct = 0f; exporting = true
+                                          player.pause()
+                                          transformer = buildExport(ctx, clips, fx, portrait, out,
+                                              onOk = {
+                                                  Thread {
+                                                      val ok = runCatching { saveToGallery(ctx, out) }.getOrDefault(false)
+                                                      out.delete()
+                                                      status = if (ok) "✅ Готово! Файл в Movies/VideoBoost" else "Не удалось сохранить файл"
+                                                      exporting = false
+                                                  }.start()
+                                              },
+                                              onFail = { status = "Ошибка: ${it.message}"; exporting = false })
+                                      }
+                                  }
+                                  if (status.isNotEmpty()) Text(status, color = Color.White)
+                              }
                           }
                       }
                   }
@@ -485,7 +501,13 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - run: gradle assembleDebug --no-daemon
+      - name: Build
+        shell: bash
+        run: gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+
+      - name: Show compile errors
+        if: failure()
+        run: grep -E "^e: " build.log | head -40 || true
 
       - uses: actions/upload-artifact@v4
         with:
